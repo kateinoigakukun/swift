@@ -405,6 +405,7 @@ internal func _adHocPrint_unlocked<T, TargetStream: TextOutputStream>(
 
 @usableFromInline
 @_semantics("optimize.sil.specialize.generic.never")
+@inline(never)
 @_unavailableInEmbedded
 internal func _print_unlocked<T, TargetStream: TextOutputStream>(
   _ value: T, _ target: inout TargetStream
