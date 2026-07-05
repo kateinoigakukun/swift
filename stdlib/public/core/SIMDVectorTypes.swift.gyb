@@ -167,9 +167,14 @@ extension SIMD${n} where Scalar: FixedWidthInteger {
 @_unavailableInEmbedded
 extension SIMD${n}: CustomDebugStringConvertible {
   public var debugDescription: String {
-    return "SIMD${n}<\(Scalar.self)>(${', '.join(map(lambda c:
-                       '\\(self['+ str(c) + '])',
-                       range(n)))})"
+    // Format lanes through a single loop-shaped interpolation instead of one
+    // interpolation per lane. The unrolled form cloned the unconstrained
+    // `Scalar` formatting path (boxing + `swift_dynamicCast` + mirror fallback)
+    // once per lane, so the body grew linearly with `scalarCount`. Centralizing
+    // that path in the `map` closure keeps a single copy of the machinery while
+    // producing byte-identical output. See `SIMD.description` for the same shape.
+    return "SIMD${n}<\(Scalar.self)>("
+      + indices.map({ "\(self[$0])" }).joined(separator: ", ") + ")"
   }
 }
 
