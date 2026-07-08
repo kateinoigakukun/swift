@@ -152,7 +152,9 @@ class WASISwiftSDK(product.Product):
                 os.path.dirname(self.source_dir), 'swift-corelibs-foundation'),
             build_dir=os.path.join(self.build_dir, 'foundation', swift_host_triple))
         self._append_platform_cmake_options(
-            foundation.cmake_options, swift_host_triple, has_pthread, wasi_sysroot, [])
+            foundation.cmake_options, swift_host_triple, has_pthread, wasi_sysroot,
+            extra_swift_flags=['-lto=llvm-thin', '-experimental-hermetic-seal-at-link',
+                               '-tools-directory', '/tmp/thinlto-tools/bin'])
         foundation.cmake_options.define('BUILD_SHARED_LIBS', 'FALSE')
         foundation.cmake_options.define('FOUNDATION_BUILD_TOOLS', 'FALSE')
         foundation.cmake_options.define('_SwiftCollections_SourceDIR', os.path.join(source_root, 'swift-collections'))
@@ -166,6 +168,19 @@ class WASISwiftSDK(product.Product):
         # See https://cmake.org/cmake/help/latest/command/find_package.html#search-procedure
         foundation.cmake_options.define('CMAKE_PREFIX_PATH', wasi_sysroot)
         foundation.cmake_options.define('CMAKE_LIBRARY_ARCHITECTURE', clang_multiarch_triple)
+        # CMake's CMP0157-NEW split-compilation Swift model expects one real
+        # object per source file (via -output-file-map). Under -lto=, swiftc's
+        # WMO codegen instead emits a single combined <module-name>.o, so the
+        # split-compilation object list never materializes. Force the older,
+        # non-split policy (single swiftc invocation straight from sources to
+        # the archive) which is compatible with LTO's module-granularity output.
+        foundation.cmake_options.define('CMAKE_POLICY_DEFAULT_CMP0157', 'OLD')
+        # CMAKE_Swift_FLAGS (set above, via _append_platform_cmake_options) is
+        # placed *before* the per-config flags in the actual compile command,
+        # so appending -gnone to extra_swift_flags would not override the
+        # RelWithDebInfo config's trailing -g. Override the config flags
+        # variable directly instead.
+        foundation.cmake_options.define('CMAKE_Swift_FLAGS_RELWITHDEBINFO', '-O -gnone')
 
         foundation.build_with_cmake([], self.args.build_variant, [],
                                     prefer_native_toolchain=not self.args.build_runtime_with_host_compiler,
@@ -263,10 +278,11 @@ class WASISwiftSDK(product.Product):
         #    and header paths from the sysroot
         #    https://github.com/llvm/llvm-project/blob/73ef397fcba35b7b4239c00bf3e0b4e689ca0add/clang/lib/Driver/ToolChains/WebAssembly.cpp#L29-L36
         for swift_host_triple, clang_multiarch_triple, build_basename, build_sdk, has_pthread in [
-            ('wasm32-unknown-wasip1', 'wasm32-wasip1', 'wasistdlib', True, False),
-            # TODO: Include p1-threads in the Swift SDK once sdk-generator supports multi-target SDK
+            # Local size-experiment: emit the p1-threads SDK (the production wasm app is
+            # wasip1-threads). Non-threads package is still built but not packaged.
+            ('wasm32-unknown-wasip1', 'wasm32-wasip1', 'wasistdlib', False, False),
             ('wasm32-unknown-wasip1-threads', 'wasm32-wasip1-threads',
-             'wasithreadsstdlib', False, True),
+             'wasithreadsstdlib', True, True),
         ]:
             stdlib_build_path = os.path.join(
                 build_root, '%s-%s' % (build_basename, host_target))
