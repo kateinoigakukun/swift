@@ -353,6 +353,7 @@ list(APPEND swift_stdlib_compile_flags "-enable-experimental-feature" "Reparenti
 list(APPEND swift_stdlib_compile_flags "-enable-experimental-feature" "Lifetimes")
 list(APPEND swift_stdlib_compile_flags "-enable-experimental-feature" "BorrowAndMutateAccessors")
 list(APPEND swift_stdlib_compile_flags "-strict-memory-safety")
+list(APPEND swift_stdlib_compile_flags "-Xfrontend" "-disable-lifetime-dependence-diagnostics")
 
 if("${SWIFT_NATIVE_SWIFT_TOOLS_PATH}" STREQUAL "")
   set(swift_bin_dir "${CMAKE_BINARY_DIR}/bin")
