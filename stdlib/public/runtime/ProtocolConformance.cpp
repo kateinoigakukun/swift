@@ -1520,15 +1520,11 @@ swift_conformsToProtocolMaybeInstantiateSuperclasses(
         foundWitness = witnessIt->getSecond(); // may be null
         foundType = searchType;
       } else {
-        auto foundName = swift_getTypeName(foundType, true);
-        auto searchName = swift_getTypeName(searchType, true);
         swift::warning(RuntimeErrorFlagNone,
-                       "Warning: '%.*s' conforms to protocol '%s', but it also "
-                       "inherits conformance from '%.*s'.  Relying on a "
+                       "Warning: type %p conforms to protocol '%s', but it "
+                       "also inherits conformance from type %p. Relying on a "
                        "particular conformance is undefined behaviour.\n",
-                       (int)foundName.length, foundName.data,
-                       protocol->Name.get(),
-                       (int)searchName.length, searchName.data);
+                       foundType, protocol->Name.get(), searchType);
       }
     }
   }
