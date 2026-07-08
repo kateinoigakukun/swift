@@ -134,23 +134,10 @@ public:
   /// passed-in function can return either a `std::string` or `char *`. If it
   /// returns `char *` then the string will be destroyed with `free()`.
   template <typename F> TypeLookupError(const F &fn) {
-    Context = new F(fn);
+    (void)fn;
+    Context = const_cast<char *>("type lookup failed");
     Fn = [](void *context, Command command, void *param) -> void * {
-      auto castContext = reinterpret_cast<F *>(context);
-      switch (command) {
-      case Command::CopyErrorString: {
-        return TypeLookupError::getCString((*castContext)());
-      }
-      case Command::DestroyErrorString:
-        free(param);
-        return nullptr;
-      case Command::CopyContext:
-        return new F(*castContext);
-      case Command::DestroyContext:
-        delete castContext;
-        return nullptr;
-      }
-      llvm_unreachable("unhandled command!");
+      return context;
     };
   }
 
