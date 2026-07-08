@@ -3067,7 +3067,20 @@ irgen::emitClassResilientInstanceSizeAndAlignMask(IRGenFunction &IGF,
 }
 
 llvm::MDString *irgen::typeIdForMethod(IRGenModule &IGM, SILDeclRef method) {
-  assert(!method.getOverridden() && "must always be base method");
+  // The type id must identify the vtable *slot*, i.e. the fixed point of
+  // SILDeclRef::getOverriddenVTableEntry() -- not "has no AST-level override
+  // at all" (a method can override a superclass declaration yet still be the
+  // correct, slot-introducing argument here, e.g. when the override chain's
+  // walk terminates on a node that itself still overrides something not
+  // relevant to vtable dispatch -- see the special cases in
+  // getNextOverriddenVTableEntry(), such as @objc-dynamic or
+  // extension-defined overrides) and not simply "requires a new vtable
+  // entry" (getOverriddenVTableEntry() can also terminate on a node that
+  // doesn't introduce a new entry itself, when walking further isn't
+  // vtable-relevant). Idempotency under getOverriddenVTableEntry() is the
+  // precise invariant its own loop guarantees for its result.
+  assert(method.getOverriddenVTableEntry() == method &&
+        "must always be the fixed point of getOverriddenVTableEntry()");
 
   auto entity = LinkEntity::forMethodDescriptor(method);
   auto mangled = entity.mangleAsString(IGM.Context);

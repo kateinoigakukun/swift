@@ -277,8 +277,14 @@ Callee IRGenThunk::lookupMethod() {
                                                 /*suppress cast*/ true);
   }
 
-  // Find the method we're interested in.
-  auto method = emitVirtualMethodValue(IGF, metadata, declRef, origTy);
+  // Find the method we're interested in. The vtable slot (and therefore its
+  // VFE type identifier, see typeIdForMethod) is keyed by the base-most
+  // declaration that introduced it, not by whichever override this thunk is
+  // for -- resolve to that before looking up the vtable slot, matching the
+  // normalization ordinary virtual call sites already perform (see
+  // SuperMethodInst/ClassMethodInst lowering in IRGenSIL.cpp).
+  auto method = emitVirtualMethodValue(
+      IGF, metadata, declRef.getOverriddenVTableEntry(), origTy);
 
   return Callee(std::move(info), method, selfValue);
 }
