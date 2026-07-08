@@ -1713,6 +1713,11 @@ static bool isSpecializedConformance(ProtocolConformance *c) {
       witness = llvm::ConstantExpr::getBitCast(witness, IGM.Int8PtrTy);
 
       if (isRelative) {
+        if (auto *fn =
+                llvm::dyn_cast<llvm::Function>(witness->stripPointerCasts())) {
+          Table.addCompactFunctionReference(fn);
+          return;
+        }
         Table.addRelativeAddress(witness);
         return;
       }
