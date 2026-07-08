@@ -12,6 +12,30 @@
 
 #if !SWIFT_STDLIB_STATIC_PRINT
 
+/// Writes a string into the standard output.
+///
+/// This overload preserves the public behavior of `print(_:)` for a single
+/// `String` while avoiding the generic `Any...` printing path.
+public func print(
+  _ item: String,
+  separator: String = " ",
+  terminator: String = "\n"
+) {
+  if let hook = _playgroundPrintHook {
+    var output = _TeeStream(left: "", right: _Stdout())
+    output.write(item)
+    output.write(terminator)
+    hook(output.left)
+  }
+  else {
+    var output = _Stdout()
+    output._lock()
+    defer { output._unlock() }
+    output.write(item)
+    output.write(terminator)
+  }
+}
+
 /// Writes the textual representations of the given items into the standard
 /// output.
 ///
