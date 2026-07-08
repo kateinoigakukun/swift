@@ -900,6 +900,25 @@ bool swift::compileAndWriteLLVM(
   }
   case IRGenOutputKind::NativeAssembly:
   case IRGenOutputKind::ObjectFile: {
+    if (opts.OutputKind == IRGenOutputKind::ObjectFile &&
+        opts.LLVMLTOKind == IRGenLLVMLTOKind::Thin) {
+      LoopAnalysisManager LAM;
+      FunctionAnalysisManager FAM;
+      CGSCCAnalysisManager CGAM;
+      ModuleAnalysisManager MAM;
+      PassBuilder PB(targetMachine);
+      PB.registerModuleAnalyses(MAM);
+      PB.registerCGSCCAnalyses(CGAM);
+      PB.registerFunctionAnalyses(FAM);
+      PB.registerLoopAnalyses(LAM);
+      PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
+
+      ModulePassManager MPM;
+      MPM.addPass(ThinLTOBitcodeWriterPass(out, nullptr));
+      MPM.run(*module, MAM);
+      break;
+    }
+
     legacy::PassManager EmitPasses;
     CodeGenFileType FileType;
     FileType =
