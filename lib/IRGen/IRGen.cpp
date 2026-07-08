@@ -581,8 +581,15 @@ void swift::performLLVMOptimizations(
   case IRGenOutputKind::LLVMAssemblyBeforeOptimization:
     llvm_unreachable("Should be handled earlier.");
   case IRGenOutputKind::NativeAssembly:
-  case IRGenOutputKind::ObjectFile:
   case IRGenOutputKind::Module:
+    break;
+  case IRGenOutputKind::ObjectFile:
+    // Under ThinLTO the "object file" a compile action produces is really the
+    // summary-carrying bitcode that the linker's ThinLTO backend consumes;
+    // code generation happens at link time. Emit that here, like the other
+    // bitcode output kinds; compileAndWriteLLVM then skips code generation.
+    if (Opts.LLVMLTOKind == IRGenLLVMLTOKind::Thin)
+      MPM.addPass(ThinLTOBitcodeWriterPass(*out, nullptr));
     break;
   case IRGenOutputKind::LLVMAssemblyAfterOptimization:
     MPM.addPass(PrintModulePass(*out, "", /*ShouldPreserveUseListOrder=*/false,
@@ -900,6 +907,12 @@ bool swift::compileAndWriteLLVM(
   }
   case IRGenOutputKind::NativeAssembly:
   case IRGenOutputKind::ObjectFile: {
+    // ThinLTO object-file output is bitcode, already written by
+    // performLLVMOptimizations.
+    if (opts.OutputKind == IRGenOutputKind::ObjectFile &&
+        opts.LLVMLTOKind == IRGenLLVMLTOKind::Thin)
+      break;
+
     legacy::PassManager EmitPasses;
     CodeGenFileType FileType;
     FileType =
