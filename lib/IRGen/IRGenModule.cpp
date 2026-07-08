@@ -1962,9 +1962,16 @@ AutolinkKind AutolinkKind::create(const SwiftTargetInfo &TargetInfo,
                                   llvm::Triple Triple,
                                   IRGenLLVMLTOKind LLVMLTOKind) {
   // When performing LTO, we always use lld that supports auto linking
-  // mechanism with ELF. So embed dependent libraries names in
-  // "llvm.dependent-libraries" instead of "llvm.linker.options".
-  if (TargetInfo.OutputObjectFormat == llvm::Triple::ELF &&
+  // mechanism with ELF and Wasm. So embed dependent libraries names in
+  // "llvm.dependent-libraries" instead of "llvm.linker.options". Under
+  // -lto=, individual compiled objects are un-codegen'd bitcode rather than
+  // native objects with a real "linking"/ELF section, so relying on
+  // swift-autolink-extract's object-file section scan (SwiftAutoLinkExtract,
+  // below) to notice autolink entries is unreliable; lld's own dependent-
+  // libraries handling reads this metadata directly out of the bitcode
+  // before codegen instead.
+  if ((TargetInfo.OutputObjectFormat == llvm::Triple::ELF ||
+       TargetInfo.OutputObjectFormat == llvm::Triple::Wasm) &&
       LLVMLTOKind != IRGenLLVMLTOKind::None) {
     return AutolinkKind::LLVMDependentLibraries;
   }
