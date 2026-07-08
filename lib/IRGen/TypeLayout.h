@@ -165,6 +165,40 @@ public:
   virtual void initWithTake(IRGenFunction &IGF, Address dest,
                             Address src) const;
 
+  /// Emit this value's copy/destroy operations as they should appear when
+  /// this value is nested inside another one (a struct/tuple field, or an
+  /// enum case's payload), as opposed to when this value is the top-level
+  /// entry being used to build its own standalone value witness functions.
+  ///
+  /// The default implementation is simply the plain, always-inlined
+  /// operation above -- this is what every kind gets unless it overrides
+  /// these. `EnumTypeLayoutEntry` and `AlignedGroupEntry` override these to
+  /// call into this value's own already-built value witness function
+  /// instead of re-inlining it, when doing so is cheap (see
+  /// `wantsValueWitnessCall`) -- never inside the plain methods above,
+  /// since those are reused to build this value's own witness functions,
+  /// and redirecting them to a call to "this value's own witness" would
+  /// make that function call itself.
+  virtual void destroyNested(IRGenFunction &IGF, Address addr) const {
+    destroy(IGF, addr);
+  }
+  virtual void assignWithCopyNested(IRGenFunction &IGF, Address dest,
+                                    Address src) const {
+    assignWithCopy(IGF, dest, src);
+  }
+  virtual void assignWithTakeNested(IRGenFunction &IGF, Address dest,
+                                    Address src) const {
+    assignWithTake(IGF, dest, src);
+  }
+  virtual void initWithCopyNested(IRGenFunction &IGF, Address dest,
+                                  Address src) const {
+    initWithCopy(IGF, dest, src);
+  }
+  virtual void initWithTakeNested(IRGenFunction &IGF, Address dest,
+                                  Address src) const {
+    initWithTake(IGF, dest, src);
+  }
+
   /// Returns a pointer to the object (T*) inside of the buffer.
   virtual llvm::Value *initBufferWithCopyOfBuffer(IRGenFunction &IGF,
                                                   Address dest,
@@ -191,6 +225,16 @@ public:
   }
 #endif
 protected:
+  /// Whether, under -Osize, this value is worth reaching via a call to its
+  /// own already-built value witness function rather than re-inlining its
+  /// copy/destroy logic wherever it's nested inside another value. Trivial
+  /// values are cheap to inline regardless of how many places embed them;
+  /// non-fixed-size values may not have a plainly callable witness function
+  /// (see the `*Nested` overrides in `EnumTypeLayoutEntry`/
+  /// `AlignedGroupEntry` for the rest of the cost-model gate, e.g. the bare
+  /// tuple exclusion).
+  bool wantsValueWitnessCall(IRGenFunction &IGF) const;
+
   llvm::Value *
   getEnumTagSinglePayloadGeneric(IRGenFunction &IGF, Address addr,
                                  llvm::Value *numEmptyCases,
@@ -466,6 +510,16 @@ public:
   void initWithTake(IRGenFunction &IGF, Address dest,
                     Address src) const override;
 
+  void destroyNested(IRGenFunction &IGF, Address addr) const override;
+  void assignWithCopyNested(IRGenFunction &IGF, Address dest,
+                            Address src) const override;
+  void assignWithTakeNested(IRGenFunction &IGF, Address dest,
+                            Address src) const override;
+  void initWithCopyNested(IRGenFunction &IGF, Address dest,
+                          Address src) const override;
+  void initWithTakeNested(IRGenFunction &IGF, Address dest,
+                          Address src) const override;
+
   llvm::Value *getEnumTagSinglePayload(IRGenFunction &IGF,
                                        llvm::Value *numEmptyCases,
                                        Address addr) const override;
@@ -595,6 +649,16 @@ public:
                     Address src) const override;
   void initWithTake(IRGenFunction &IGF, Address dest,
                     Address src) const override;
+
+  void destroyNested(IRGenFunction &IGF, Address addr) const override;
+  void assignWithCopyNested(IRGenFunction &IGF, Address dest,
+                            Address src) const override;
+  void assignWithTakeNested(IRGenFunction &IGF, Address dest,
+                            Address src) const override;
+  void initWithCopyNested(IRGenFunction &IGF, Address dest,
+                          Address src) const override;
+  void initWithTakeNested(IRGenFunction &IGF, Address dest,
+                          Address src) const override;
 
   llvm::Value *getEnumTagSinglePayload(IRGenFunction &IGF,
                                        llvm::Value *numEmptyCases,

@@ -1905,6 +1905,21 @@ static Address addOffset(IRGenFunction &IGF, Address addr,
   return Address(ptr, IGM.OpaqueTy, Alignment(1));
 }
 
+/// See the `destroyNested`/`assignWithCopyNested`/etc. declarations on
+/// `TypeLayoutEntry` (TypeLayout.h) for the full rationale. In short: under
+/// `-Osize`, a non-trivial fixed-size value that's worth de-duplicating
+/// (because every place that embeds it by value would otherwise re-inline
+/// its whole copy/destroy body) should be reached via a call to its own
+/// already-built value witness function instead. This only decides whether
+/// that's worthwhile in general; `AlignedGroupEntry`'s overrides add the
+/// further restriction that the type must be nominal (not a bare tuple),
+/// since a bare tuple has no statically-known, cheaply-reachable value
+/// witness table to call into.
+bool TypeLayoutEntry::wantsValueWitnessCall(IRGenFunction &IGF) const {
+  return IGF.optimizeForSize() && !isTriviallyDestroyable() &&
+         isFixedSize(IGF.IGM);
+}
+
 void AlignedGroupEntry::destroy(IRGenFunction &IGF, Address addr) const {
   if (isFixedSize(IGF.IGM)) {
     Size offset(0);
@@ -1917,8 +1932,9 @@ void AlignedGroupEntry::destroy(IRGenFunction &IGF, Address addr) const {
       auto projected = IGF.emitByteOffsetGEP(
           addr.getAddress(),
           llvm::ConstantInt::get(IGF.IGM.Int32Ty, offset.getValue()));
-      entry->destroy(IGF, Address(projected, IGF.IGM.OpaquePtrTy,
-                                  *entry->fixedAlignment(IGF.IGM)));
+      Address projectedAddr(projected, IGF.IGM.OpaquePtrTy,
+                            *entry->fixedAlignment(IGF.IGM));
+      entry->destroyNested(IGF, projectedAddr);
       offset += *entry->fixedSize(IGF.IGM);
     }
   } else {
@@ -1931,7 +1947,7 @@ void AlignedGroupEntry::destroy(IRGenFunction &IGF, Address addr) const {
         currentDest = alignAddress(IGF, currentDest, entryMask);
       }
 
-      entry->destroy(IGF, currentDest);
+      entry->destroyNested(IGF, currentDest);
 
       --remainingEntries;
       if (remainingEntries == 0)
@@ -1999,7 +2015,7 @@ void AlignedGroupEntry::assignWithCopy(IRGenFunction &IGF, Address dest,
   withEachEntry(
       IGF, dest, src,
       [&](TypeLayoutEntry *entry, Address entryDest, Address entrySrc) {
-        entry->assignWithCopy(IGF, entryDest, entrySrc);
+        entry->assignWithCopyNested(IGF, entryDest, entrySrc);
       });
 }
 
@@ -2008,7 +2024,7 @@ void AlignedGroupEntry::assignWithTake(IRGenFunction &IGF, Address dest,
   withEachEntry(
       IGF, dest, src,
       [&](TypeLayoutEntry *entry, Address entryDest, Address entrySrc) {
-        entry->assignWithTake(IGF, entryDest, entrySrc);
+        entry->assignWithTakeNested(IGF, entryDest, entrySrc);
       });
 }
 
@@ -2017,7 +2033,7 @@ void AlignedGroupEntry::initWithCopy(IRGenFunction &IGF, Address dest,
   withEachEntry(
       IGF, dest, src,
       [&](TypeLayoutEntry *entry, Address entryDest, Address entrySrc) {
-        entry->initWithCopy(IGF, entryDest, entrySrc);
+        entry->initWithCopyNested(IGF, entryDest, entrySrc);
       });
 }
 
@@ -2026,8 +2042,58 @@ void AlignedGroupEntry::initWithTake(IRGenFunction &IGF, Address dest,
   withEachEntry(
       IGF, dest, src,
       [&](TypeLayoutEntry *entry, Address entryDest, Address entrySrc) {
-        entry->initWithTake(IGF, entryDest, entrySrc);
+        entry->initWithTakeNested(IGF, entryDest, entrySrc);
       });
+}
+
+/// Whether `ty` is a genuine nominal type (a real `struct`/`enum`/`class`
+/// decl) as opposed to a bare tuple. Only nominal types have a statically
+/// known, directly-referenceable metadata/value-witness-table -- a bare
+/// tuple's metadata (2+ elements) requires a runtime
+/// `swift_getTupleMetadata2`/`3` call to obtain, which is not a cheap "reuse
+/// what already exists" call the way a nominal type's is. Bare tuples fall
+/// through to the plain (transparent, field-by-field) path instead.
+static bool isCallableNominalType(SILType ty) {
+  return ty.getASTType()->getAnyNominal() != nullptr;
+}
+
+void AlignedGroupEntry::destroyNested(IRGenFunction &IGF, Address addr) const {
+  if (wantsValueWitnessCall(IGF) && isCallableNominalType(ty))
+    emitDestroyCall(IGF, ty, addr);
+  else
+    destroy(IGF, addr);
+}
+
+void AlignedGroupEntry::assignWithCopyNested(IRGenFunction &IGF, Address dest,
+                                             Address src) const {
+  if (wantsValueWitnessCall(IGF) && isCallableNominalType(ty))
+    emitAssignWithCopyCall(IGF, ty, dest, src);
+  else
+    assignWithCopy(IGF, dest, src);
+}
+
+void AlignedGroupEntry::assignWithTakeNested(IRGenFunction &IGF, Address dest,
+                                             Address src) const {
+  if (wantsValueWitnessCall(IGF) && isCallableNominalType(ty))
+    emitAssignWithTakeCall(IGF, ty, dest, src);
+  else
+    assignWithTake(IGF, dest, src);
+}
+
+void AlignedGroupEntry::initWithCopyNested(IRGenFunction &IGF, Address dest,
+                                           Address src) const {
+  if (wantsValueWitnessCall(IGF) && isCallableNominalType(ty))
+    emitInitializeWithCopyCall(IGF, ty, dest, src);
+  else
+    initWithCopy(IGF, dest, src);
+}
+
+void AlignedGroupEntry::initWithTakeNested(IRGenFunction &IGF, Address dest,
+                                           Address src) const {
+  if (wantsValueWitnessCall(IGF) && isCallableNominalType(ty))
+    emitInitializeWithTakeCall(IGF, ty, dest, src);
+  else
+    initWithTake(IGF, dest, src);
 }
 
 llvm::Value *AlignedGroupEntry::withExtraInhabitantProvidingEntry(
@@ -3097,7 +3163,7 @@ void EnumTypeLayoutEntry::destroyMultiPayloadEnum(IRGenFunction &IGF,
   multiPayloadEnumForPayloadAndEmptyCases(
       IGF, addr,
       [&](TypeLayoutEntry *payload, llvm::Value *) {
-        payload->destroy(IGF, addr);
+        payload->destroyNested(IGF, addr);
       },
       []() { /* nothing to do */ });
 }
@@ -3137,9 +3203,9 @@ void EnumTypeLayoutEntry::initializeMultiPayloadEnum(IRGenFunction &IGF,
       IGF, src,
       [&](TypeLayoutEntry *payload, llvm::Value *tagIndex) {
         if (isTake)
-          payload->initWithTake(IGF, dest, src);
+          payload->initWithTakeNested(IGF, dest, src);
         else
-          payload->initWithCopy(IGF, dest, src);
+          payload->initWithCopyNested(IGF, dest, src);
         storeMultiPayloadTag(IGF, tagIndex, dest);
       },
       [&]() { emitMemCpy(IGF, dest, src, this->size(IGF)); });
@@ -3227,6 +3293,48 @@ void EnumTypeLayoutEntry::initWithTake(IRGenFunction &IGF, Address dest,
 
   assert(cases.size() > 1);
   initializeMultiPayloadEnum(IGF, dest, src, IsTake);
+}
+
+// Unlike AlignedGroupEntry, `ty` here is always a genuine `enum` decl --
+// Swift has no anonymous enums -- so there's no bare-tuple-style exclusion
+// to check; `wantsValueWitnessCall` is the whole condition.
+void EnumTypeLayoutEntry::destroyNested(IRGenFunction &IGF, Address addr) const {
+  if (wantsValueWitnessCall(IGF))
+    emitDestroyCall(IGF, ty, addr);
+  else
+    destroy(IGF, addr);
+}
+
+void EnumTypeLayoutEntry::assignWithCopyNested(IRGenFunction &IGF, Address dest,
+                                               Address src) const {
+  if (wantsValueWitnessCall(IGF))
+    emitAssignWithCopyCall(IGF, ty, dest, src);
+  else
+    assignWithCopy(IGF, dest, src);
+}
+
+void EnumTypeLayoutEntry::assignWithTakeNested(IRGenFunction &IGF, Address dest,
+                                               Address src) const {
+  if (wantsValueWitnessCall(IGF))
+    emitAssignWithTakeCall(IGF, ty, dest, src);
+  else
+    assignWithTake(IGF, dest, src);
+}
+
+void EnumTypeLayoutEntry::initWithCopyNested(IRGenFunction &IGF, Address dest,
+                                             Address src) const {
+  if (wantsValueWitnessCall(IGF))
+    emitInitializeWithCopyCall(IGF, ty, dest, src);
+  else
+    initWithCopy(IGF, dest, src);
+}
+
+void EnumTypeLayoutEntry::initWithTakeNested(IRGenFunction &IGF, Address dest,
+                                             Address src) const {
+  if (wantsValueWitnessCall(IGF))
+    emitInitializeWithTakeCall(IGF, ty, dest, src);
+  else
+    initWithTake(IGF, dest, src);
 }
 
 std::pair<Address, llvm::Value *>
