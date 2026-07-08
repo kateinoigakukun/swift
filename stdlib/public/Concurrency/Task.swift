@@ -250,9 +250,19 @@ extension Task {
   /// - SeeAlso: `Task.checkCancellation()`
   /// - SeeAlso: `withTaskCancellationHandler(operation:onCancel:isolation:)`
   public func cancel() {
+#if os(WASI)
+    // Local LTO experiment shim for source/toolchain builtin skew.
+    _swift_task_cancel(_task)
+#else
     Builtin.cancelAsyncTask(_task)
+#endif
   }
 }
+
+#if os(WASI)
+@_silgen_name("swift_task_cancel")
+internal func _swift_task_cancel(_ task: Builtin.NativeObject)
+#endif
 
 @available(SwiftStdlib 5.1, *)
 extension Task where Failure == Never {
@@ -1197,4 +1207,3 @@ internal func _runTaskForBridgedAsyncMethod(@_inheritActorContext _ body: __owne
 #endif
 
 #endif
-
