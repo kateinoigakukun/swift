@@ -59,6 +59,12 @@ ToolChain::InvocationInfo toolchains::WebAssembly::constructInvocation(
   addPrimaryInputsOfType(Arguments, context.Inputs, context.Args,
                          file_types::TY_Object);
   addInputsOfType(Arguments, context.InputActions, file_types::TY_Object);
+  // Under -lto=, per-file compile outputs are un-codegen'd LLVM bitcode
+  // (TY_LLVM_BC) rather than native objects (TY_Object) -- without this,
+  // every autolink entry embedded in an LTO-compiled file's bitcode is
+  // silently never even handed to swift-autolink-extract. Mirrors the same
+  // addInputsOfType call already present below for the actual link job.
+  addInputsOfType(Arguments, context.InputActions, file_types::TY_LLVM_BC);
 
   Arguments.push_back("-o");
   Arguments.push_back(

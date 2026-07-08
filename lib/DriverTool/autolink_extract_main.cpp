@@ -34,7 +34,10 @@
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Object/IRObjectFile.h"
 #include "llvm/Object/Wasm.h"
+#include "llvm/IR/Constants.h"
+#include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Module.h"
 #include "llvm/BinaryFormat/Wasm.h"
 
 using namespace swift;
@@ -109,6 +112,27 @@ public:
   }
 };
 
+/// Split a null-separated blob of ".swift1_autolink_entries" content into
+/// individual flags, appending them to 'LinkerFlags' (or marking the
+/// corresponding entry in 'SwiftRuntimeLibraries' as seen, for the
+/// well-known runtime libraries that get reordered/deduplicated).
+static void splitAutolinkEntries(
+    llvm::StringRef SectionData, std::vector<std::string> &LinkerFlags,
+    std::unordered_map<std::string, bool> &SwiftRuntimeLibraries) {
+  // entries are null-terminated, so extract them and push them into
+  // the set.
+  llvm::SmallVector<llvm::StringRef, 4> SplitFlags;
+  SectionData.split(SplitFlags, llvm::StringRef("\0", 1), -1,
+                    /*KeepEmpty=*/false);
+  for (const auto &Flag : SplitFlags) {
+    auto RuntimeLibEntry = SwiftRuntimeLibraries.find(Flag.str());
+    if (RuntimeLibEntry == SwiftRuntimeLibraries.end())
+      LinkerFlags.emplace_back(Flag.str());
+    else
+      RuntimeLibEntry->second = true;
+  }
+}
+
 /// Look inside the object file 'ObjectFile' and append any linker flags found in
 /// its ".swift1_autolink_entries" section to 'LinkerFlags'.
 /// Return 'true' if there was an error, and 'false' otherwise.
@@ -138,21 +162,33 @@ extractLinkerFlagsFromObjectFile(const llvm::object::ObjectFile *ObjectFile,
         return true;
       }
 
-      // entries are null-terminated, so extract them and push them into
-      // the set.
-      llvm::SmallVector<llvm::StringRef, 4> SplitFlags;
-      SectionData->split(SplitFlags, llvm::StringRef("\0", 1), -1,
-                         /*KeepEmpty=*/false);
-      for (const auto &Flag : SplitFlags) {
-        auto RuntimeLibEntry = SwiftRuntimeLibraries.find(Flag.str());
-        if (RuntimeLibEntry == SwiftRuntimeLibraries.end())
-          LinkerFlags.emplace_back(Flag.str());
-        else
-          RuntimeLibEntry->second = true;
-      }
+      splitAutolinkEntries(*SectionData, LinkerFlags, SwiftRuntimeLibraries);
     }
   }
   return false;
+}
+
+/// Look inside the LLVM IR module 'M' (an un-codegen'd bitcode module, as
+/// produced per-file under `-lto=`) and append any linker flags found in its
+/// "_swift1_autolink_entries" global (see IRGenModule.cpp's AutolinkKind::
+/// writeEntries, `SwiftAutoLinkExtract` case) to 'LinkerFlags'. Bitcode
+/// modules have no object-file "sections" to scan -- the autolink entries
+/// exist only as the initializer of a private global variable annotated
+/// with `.section(".swift1_autolink_entries")`, so this mirrors
+/// extractLinkerFlagsFromObjectFile's section scan at the IR level instead.
+static void
+extractLinkerFlagsFromModule(const llvm::Module &M,
+                             std::vector<std::string> &LinkerFlags,
+                             std::unordered_map<std::string, bool> &SwiftRuntimeLibraries) {
+  for (const llvm::GlobalVariable &GV : M.globals()) {
+    if (!GV.hasSection() || GV.getSection() != ".swift1_autolink_entries")
+      continue;
+    if (!GV.hasInitializer())
+      continue;
+    if (auto *Data = llvm::dyn_cast<llvm::ConstantDataArray>(GV.getInitializer()))
+      splitAutolinkEntries(Data->getRawDataValues(), LinkerFlags,
+                          SwiftRuntimeLibraries);
+  }
 }
 
 /// Look inside the binary 'Bin' and append any linker flags found in its
@@ -188,8 +224,15 @@ static bool extractLinkerFlags(const llvm::object::Binary *Bin,
       }
     }
     return bool(Error);
-  } else if (llvm::isa<llvm::object::IRObjectFile>(Bin)) {
-    // Ignore the LLVM IR files (LTO)
+  } else if (auto *IRFile = llvm::dyn_cast<llvm::object::IRObjectFile>(Bin)) {
+    // Under -lto=, per-file compile outputs are un-codegen'd LLVM bitcode
+    // (TY_LLVM_BC), not native objects -- they have no object-file
+    // "sections" to scan, but they do carry the autolink entries as an IR
+    // global's initializer. Extract those directly from the IR instead of
+    // ignoring the file, or every autolink-driven `-l` flag from any
+    // LTO-compiled source silently vanishes.
+    for (const llvm::Module &M : IRFile->modules())
+      extractLinkerFlagsFromModule(M, LinkerFlags, SwiftRuntimeLibraries);
     return false;
   }  else {
     Instance.getDiags().diagnose(SourceLoc(), diag::error_open_input_file,
