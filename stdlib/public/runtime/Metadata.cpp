@@ -7077,32 +7077,6 @@ swift::swift_getWitnessTableRelative(const ProtocolConformanceDescriptor *confor
                                                  (uintptr_t)0x1);
 }
 
-/// Find the name of the associated type with the given descriptor.
-static StringRef findAssociatedTypeName(const ProtocolDescriptor *protocol,
-                                        const ProtocolRequirement *assocType) {
-  // If we don't have associated type names, there's nothing to do.
-  const char *associatedTypeNamesPtr = protocol->AssociatedTypeNames.get();
-  if (!associatedTypeNamesPtr) return StringRef();
-
-  StringRef associatedTypeNames(associatedTypeNamesPtr);
-  for (const auto &req : protocol->getRequirements()) {
-    if (req.Flags.getKind() !=
-          ProtocolRequirementFlags::Kind::AssociatedTypeAccessFunction)
-      continue;
-
-    // If we've found the requirement, we're done.
-    auto splitIdx = associatedTypeNames.find(' ');
-    if (&req == assocType) {
-      return associatedTypeNames.substr(0, splitIdx);
-    }
-
-    // Skip this associated type name.
-    associatedTypeNames = associatedTypeNames.substr(splitIdx).substr(1);
-  }
-
-  return StringRef();
-}
-
 using AssociatedTypeWitness = std::atomic<const Metadata *>;
 
 SWIFT_CC(swift)
@@ -7214,17 +7188,12 @@ swift_getAssociatedTypeWitnessSlowImpl(
   MetadataResponse response = result.getType().getResponse();
   auto assocTypeMetadata = response.Value;
   if (error || !assocTypeMetadata) {
-    const char *errStr = error ? error->copyErrorString()
+    const char *errStr = error ? "type lookup failed"
                                : "NULL metadata but no error was provided";
-    auto conformingTypeNameInfo = swift_getTypeName(conformingType, true);
-    StringRef conformingTypeName(conformingTypeNameInfo.data,
-                                 conformingTypeNameInfo.length);
-    StringRef assocTypeName = findAssociatedTypeName(protocol, assocType);
     fatalError(0,
-               "failed to demangle witness for associated type '%s' in "
-               "conformance '%s: %s' from mangled name '%s' - %s\n",
-               assocTypeName.str().c_str(), conformingTypeName.str().c_str(),
-               protocol->Name.get(), mangledName.str().c_str(), errStr);
+               "failed to demangle associated type witness in "
+               "conformance to '%s' - %s\n",
+               protocol->Name.get(), errStr);
   }
 
   assert((uintptr_t(assocTypeMetadata) &
@@ -7360,17 +7329,12 @@ swift_getAssociatedTypeWitnessRelativeSlowImpl(
   MetadataResponse response = result.getType().getResponse();
   auto assocTypeMetadata = response.Value;
   if (error || !assocTypeMetadata) {
-    const char *errStr = error ? error->copyErrorString()
+    const char *errStr = error ? "type lookup failed"
                                : "NULL metadata but no error was provided";
-    auto conformingTypeNameInfo = swift_getTypeName(conformingType, true);
-    StringRef conformingTypeName(conformingTypeNameInfo.data,
-                                 conformingTypeNameInfo.length);
-    StringRef assocTypeName = findAssociatedTypeName(protocol, assocType);
     fatalError(0,
-               "failed to demangle witness for associated type '%s' in "
-               "conformance '%s: %s' from mangled name '%s' - %s\n",
-               assocTypeName.str().c_str(), conformingTypeName.str().c_str(),
-               protocol->Name.get(), mangledName.str().c_str(), errStr);
+               "failed to demangle associated type witness in "
+               "conformance to '%s' - %s\n",
+               protocol->Name.get(), errStr);
   }
 
   assert((uintptr_t(assocTypeMetadata) &
@@ -8006,7 +7970,8 @@ diagnoseMetadataDependencyCycle(llvm::ArrayRef<MetadataDependency> links) {
     "runtime error: unresolvable type metadata dependency cycle detected\n"
     "  Request for ";
   diagnostic += stringForRequirement(links.front().Requirement);
-  diagnostic += nameForMetadata(links.front().Value);
+  diagnostic += "type metadata ";
+  diagnostic += llvm::utohexstr(reinterpret_cast<uintptr_t>(links.front().Value));
 
   for (auto &link : links.drop_front()) {
     // If the diagnostic gets too large, just cut it short.
@@ -8017,7 +7982,8 @@ diagnoseMetadataDependencyCycle(llvm::ArrayRef<MetadataDependency> links) {
 
     diagnostic += "\n  depends on ";
     diagnostic += stringForRequirement(link.Requirement);
-    diagnostic += nameForMetadata(link.Value);
+    diagnostic += "type metadata ";
+    diagnostic += llvm::utohexstr(reinterpret_cast<uintptr_t>(link.Value));
   }
 
   diagnostic += "\nAborting!\n";
