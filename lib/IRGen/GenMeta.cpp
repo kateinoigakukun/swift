@@ -2292,7 +2292,12 @@ namespace {
     void addVTableTypeMetadata(llvm::GlobalVariable *var) {
       if (!IGM.getOptions().VirtualFunctionElimination)
         return;
-      assert(VTable && "no vtable?!");
+      // Foreign (e.g. @objc-imported) classes have no SILVTable at all --
+      // the constructor above already skips all other vtable-related setup
+      // for them (see the `getType()->isForeign()` early return). There is
+      // nothing to attach VFE type metadata for.
+      if (!VTable)
+        return;
 
       IGM.addVTableTypeMetadata(getType(), var, VTableEntriesForVFE);
     }
