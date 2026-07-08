@@ -633,6 +633,11 @@ function(_compile_swift_files
 
   if(SWIFT_STDLIB_EXPERIMENTAL_HERMETIC_SEAL_AT_LINK)
     list(APPEND swift_flags "-experimental-hermetic-seal-at-link")
+    if(SWIFT_STDLIB_ENABLE_LTO STREQUAL "full")
+      list(APPEND swift_flags "-lto=llvm-full")
+    elseif(SWIFT_STDLIB_ENABLE_LTO STREQUAL "thin")
+      list(APPEND swift_flags "-lto=llvm-thin")
+    endif()
   endif()
 
   list(APPEND swift_flags "-enable-experimental-feature" "SuppressedAssociatedTypesWithDefaults")
