@@ -355,6 +355,12 @@ static Lazy<LibPrespecializedState> LibPrespecialized;
 
 // Returns true if the type has any arguments that aren't plain types (packs,
 // values, or unknown kinds).
+// Measurement-only size-mode prototype. Prespecialized metadata lookup is an
+// optimization, so small Wasm programs can fall back to ordinary metadata
+// instantiation while we quantify the retained code-size cost.
+#define SWIFT_WASM_SIZE_MODE_DISABLE_LIBPRESPECIALIZED 1
+
+#if !SWIFT_WASM_SIZE_MODE_DISABLE_LIBPRESPECIALIZED
 static bool
 hasNonTypeGenericArguments(const TargetGenericContext<InProcess> *generics) {
   for (auto param : generics->getGenericParams())
@@ -399,6 +405,7 @@ static bool isDescriptorLoaded(const void *descriptor, uint16_t imageIndex) {
   return true;
 #endif
 }
+#endif
 
 void
 swift::libPrespecializedImageLoaded() {
@@ -413,6 +420,7 @@ swift::libPrespecializedImageLoaded() {
 #endif
 }
 
+#if !SWIFT_WASM_SIZE_MODE_DISABLE_LIBPRESPECIALIZED
 static Metadata *
 getMetadataFromNameKeyedMap(const LibPrespecializedState &state,
                             const TypeContextDescriptor *description,
@@ -562,10 +570,17 @@ static Metadata *getMetadataFromPointerKeyedMapDebugMode(
   LOG("Looking up description %p in debug table, no entry found.", description);
   return nullptr;
 }
+#endif
 
 Metadata *
 swift::getLibPrespecializedMetadata(const TypeContextDescriptor *description,
                                     const void *const *arguments) {
+#if SWIFT_WASM_SIZE_MODE_DISABLE_LIBPRESPECIALIZED
+  // Size-mode prototype: prespecialized metadata lookup is an optimization.
+  // Falling back to normal generic metadata instantiation preserves semantics
+  // and avoids retaining runtime remangling code in small Wasm programs.
+  return nullptr;
+#else
   auto &state = LibPrespecialized.get();
 
   switch (state.mapConfiguration) {
@@ -583,10 +598,16 @@ swift::getLibPrespecializedMetadata(const TypeContextDescriptor *description,
     return getMetadataFromPointerKeyedMapDebugMode(state, description,
                                                    arguments);
   }
+#endif
 }
 
 std::pair<LibPrespecializedLookupResult, const TypeContextDescriptor *>
 swift::getLibPrespecializedTypeDescriptor(Demangle::NodePointer node) {
+#if SWIFT_WASM_SIZE_MODE_DISABLE_LIBPRESPECIALIZED
+  // Size-mode prototype: descriptor lookup can fall back to ordinary runtime
+  // resolution. Avoid constructing remangled descriptor-map keys.
+  return {LibPrespecializedLookupResult::NonDefinitiveNotFound, nullptr};
+#else
   auto &state = LibPrespecialized.get();
 
   // Retrieve the map and return immediately if we don't have it.
@@ -693,6 +714,7 @@ swift::getLibPrespecializedTypeDescriptor(Demangle::NodePointer node) {
       key.data());
   return {LibPrespecializedLookupResult::Found,
           (const TypeContextDescriptor *)foundDescriptor};
+#endif
 }
 
 void _swift_validatePrespecializedMetadata() {
