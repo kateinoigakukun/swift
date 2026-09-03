@@ -436,9 +436,14 @@ void IRGenModule::addVTableTypeMetadata(
     // Objective-C. Setting vcall_visibility to public ensures this is
     // prevented.
     vis = VCallVisibility::VCallVisibilityPublic;
-  } else if (AS.isFileScope()) {
-    vis = VCallVisibility::VCallVisibilityTranslationUnit;
-  } else if (AS.isPrivate() || AS.isInternal()) {
+  } else if (AS.isFileScope() || AS.isPrivate() || AS.isInternal()) {
+    // Note that a file-scope class is never VCallVisibilityTranslationUnit: it
+    // can override a method of a superclass that other modules can name, and
+    // the llvm.type.checked.load for that method is emitted at the call site,
+    // i.e. in the other module, against the base method's type identifier.
+    // GlobalDCE honours VCallVisibilityTranslationUnit in the per-module
+    // pipeline, so claiming it would let the frontend null out vtable entries
+    // that are only ever loaded from another module.
     vis = VCallVisibility::VCallVisibilityLinkageUnit;
   } else if (getOptions().InternalizeAtLink) {
     vis = VCallVisibility::VCallVisibilityLinkageUnit;
