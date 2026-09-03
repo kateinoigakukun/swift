@@ -1844,6 +1844,12 @@ public:
       ClassDecl *decl, llvm::GlobalVariable *var,
       SmallVector<std::pair<Size, SILDeclRef>, 8> vtableEntries);
 
+  /// Mark a global that carries `!type` metadata as a pattern for virtual
+  /// tables rather than a virtual table: the runtime copies its entries into
+  /// the tables that `llvm.type.checked.load` call sites really load from, so
+  /// no pointer that is a member of its type identifiers points into it.
+  void setVTablePattern(llvm::GlobalObject *var);
+
   llvm::GlobalValue *defineTypeMetadata(
       CanType concreteType, bool isPattern, bool isConstant,
       ConstantInitFuture init, llvm::StringRef section = {},

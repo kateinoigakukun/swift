@@ -454,6 +454,11 @@ void IRGenModule::addVTableTypeMetadata(
                      std::make_pair(minOffset, maxOffset + relptrSize));
 }
 
+void IRGenModule::setVTablePattern(llvm::GlobalObject *var) {
+  var->addMetadata("vtable_pattern",
+                   *llvm::MDNode::get(getLLVMContext(), {}));
+}
+
 static void addPaddingAfterGenericParamDescriptors(IRGenModule &IGM,
                                             ConstantStructBuilder &b,
                                             unsigned numDescriptors) {
@@ -2344,7 +2349,24 @@ namespace {
 
       assert(VTable && "no vtable?!");
 
+      if (VTableEntriesForVFE.empty())
+        return;
+
       IGM.addVTableTypeMetadata(getType(), var, VTableEntriesForVFE);
+
+      // The type identifiers just attached name the `impl` field of a method
+      // descriptor in the class's context descriptor, which is not a virtual
+      // table: it is where the runtime copies the entries from when it builds
+      // the class metadata, and the metadata is what a call site loads
+      // through. That is the only table there is for a class whose metadata is
+      // instantiated at run time (a generic class, or one with a resilient or
+      // generic ancestry), and even a class with statically emitted metadata
+      // has both, at unrelated offsets. Tell LLVM, so that whole-program
+      // devirtualization uses the descriptor to enumerate the implementations
+      // of a slot -- which is what virtual function elimination needs -- and
+      // not to rewrite call sites into loads and comparisons relative to an
+      // address that is never the one the call site holds.
+      IGM.setVTablePattern(var);
     }
 
     void emitNonoverriddenMethod(SILDeclRef fn) {

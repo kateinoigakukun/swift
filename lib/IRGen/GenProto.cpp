@@ -2725,7 +2725,7 @@ static bool isConstantWitnessTable(SILWitnessTable *wt) {
 
 static void addWTableTypeMetadata(IRGenModule &IGM,
                                   llvm::GlobalVariable *global,
-                                  SILWitnessTable *wt) {
+                                  SILWitnessTable *wt, bool isPattern) {
   auto conf = wt->getConformance();
 
   uint64_t minOffset = UINT64_MAX;
@@ -2751,6 +2751,15 @@ static void addWTableTypeMetadata(IRGenModule &IGM,
 
   if (minOffset == UINT64_MAX)
     return;
+
+  // A witness table pattern is not a witness table: the runtime instantiates a
+  // copy of it for each set of generic arguments, and that copy is what a
+  // witness method call site loads through. The type identifiers still name
+  // the witnesses that fill the slots, which is what witness method
+  // elimination needs, but no pointer that is a member of them points into the
+  // pattern.
+  if (isPattern)
+    IGM.setVTablePattern(global);
 
   using VCallVisibility = llvm::GlobalObject::VCallVisibility;
   VCallVisibility vis = VCallVisibility::VCallVisibilityPublic;
@@ -2863,9 +2872,11 @@ void IRGenModule::emitSILWitnessTable(SILWitnessTable *wt) {
     auto initializer = wtableContents.finishAndCreateFuture();
 
     auto *normalConf = dyn_cast<NormalProtocolConformance>(conf);
+    bool isWitnessTablePattern =
+        isDependent && conf->getDeclContext()->isGenericContext() &&
+        !useRelativeProtocolWitnessTable && normalConf;
     global = cast<llvm::GlobalVariable>(
-      (isDependent && conf->getDeclContext()->isGenericContext() &&
-       !useRelativeProtocolWitnessTable && normalConf)
+      isWitnessTablePattern
         ? getAddrOfWitnessTablePattern(normalConf, initializer)
         : getAddrOfWitnessTable(conf, initializer));
     // Eelative protocol witness tables are always constant. They don't cache
@@ -2876,7 +2887,7 @@ void IRGenModule::emitSILWitnessTable(SILWitnessTable *wt) {
         llvm::MaybeAlign(getWitnessTableAlignment().getValue()));
 
     if (getOptions().WitnessMethodElimination) {
-      addWTableTypeMetadata(*this, global, wt);
+      addWTableTypeMetadata(*this, global, wt, isWitnessTablePattern);
     }
 
     tableSize = wtableBuilder.getTableSize();
