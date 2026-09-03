@@ -12,6 +12,10 @@
 // REQUIRES: concurrency
 // UNSUPPORTED: freestanding
 
+// This test builds a resilient module, which -experimental-hermetic-seal-at-link
+// does not allow.
+// UNSUPPORTED: hermetic_seal_at_link
+
 // rdar://76038845
 // REQUIRES: concurrency_runtime
 // UNSUPPORTED: back_deployment_runtime
