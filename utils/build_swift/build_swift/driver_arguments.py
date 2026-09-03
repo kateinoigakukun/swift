@@ -912,15 +912,18 @@ def create_argument_parser():
            default=None,
            metavar='LTO_TYPE',
            help='use lto optimization when building the Swift and C parts '
-                'of the WASI Swift SDK\'s Foundation stack. The standard '
-                'library is configured separately through the '
-                'SWIFT_STDLIB_ENABLE_LTO CMake option. Options: full, thin')
+                'of the WASI Swift SDK\'s target libraries: the Foundation '
+                'stack, swift-testing and XCTest. The standard library is '
+                'configured separately through the SWIFT_STDLIB_ENABLE_LTO '
+                'CMake option. Options: full, thin')
     option('--wasi-swift-sdk-hermetic-seal-at-link',
            toggle_true('wasi_swift_sdk_hermetic_seal_at_link'),
-           help='compile the Foundation stack of the WASI Swift SDK with '
+           help='compile the target libraries of the WASI Swift SDK with '
                 '-experimental-hermetic-seal-at-link, allowing the linker '
                 'to strip unused code and metadata from the final '
-                'executable. Requires --wasi-swift-sdk-lto')
+                'executable. swift-testing is built without library '
+                'evolution in this mode, since a resilient module cannot be '
+                'sealed. Requires --wasi-swift-sdk-lto')
 
     # Emscripten options
 
