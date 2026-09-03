@@ -2318,6 +2318,19 @@ namespace {
     void addVTableTypeMetadata(llvm::GlobalVariable *var) {
       if (!IGM.getOptions().VirtualFunctionElimination)
         return;
+
+      // A foreign class -- an imported CF type -- has no Swift vtable, and its
+      // context descriptor carries no method descriptors, so there is no slot
+      // for a type identifier to name. `ForeignClassMetadataBuilder` still
+      // emits a context descriptor for it (through this builder), and
+      // `layout()` leaves `VTableEntriesForVFE` empty, so the only thing that
+      // has to happen here is nothing.
+      if (getType()->isForeign()) {
+        assert(VTableEntriesForVFE.empty() &&
+               "foreign class with virtual method entries?!");
+        return;
+      }
+
       assert(VTable && "no vtable?!");
 
       IGM.addVTableTypeMetadata(getType(), var, VTableEntriesForVFE);

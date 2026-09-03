@@ -36,6 +36,10 @@ module PointerAuth {
   header "ptrauth_field_fptr_import.h"
 }
 
+module VFEForeignClass {
+  header "vfe-foreign-class.h"
+}
+
 module CFBridgedType {
   header "CFBridgedType.h"
 }

@@ -1,4 +1,4 @@
-// RUN: %target-swift-frontend -primary-file %s -emit-ir -gdwarf-types -o - | %FileCheck %s
+// RUN: %target-swift-frontend -primary-file %s -emit-ir -gdwarf-types -module-name main -o - | %FileCheck %s
 
 // Verify that we added a declaration for the key path accessor thunks of a
 // computed property. Without it, LLVM's verifier rejects the module once ODR
