@@ -258,6 +258,13 @@ private struct CollectedEffects {
 
     case is IsUniqueInst:
       addEffects(.read, to: inst.operands[0].value, fromInitialPath: SmallProjectionPath(.anyValueFields))
+      // `is_unique` does not really write to memory, but it must be modeled as if it did (see the
+      // comment on IsUniqueInst in SILNodes.def, and its MayHaveSideEffects memory behavior).
+      // Otherwise a caller is free to keep a copy of the checked reference alive across the call,
+      // which would change the result of the uniqueness check. For example,
+      // RedundantLoadElimination replaces a later `load [copy]` of the checked address with a
+      // `copy_value` inserted at the preceding `store`, and that copy is then live across the call.
+      addEffects(.write, to: inst.operands[0].value, fromInitialPath: SmallProjectionPath(.anyValueFields))
       // The destroy effect is required for the non-ossa ARC optimizer
       addEffects(.destroy, to: inst.operands[0].value, fromInitialPath: SmallProjectionPath(.anyValueFields))
 
