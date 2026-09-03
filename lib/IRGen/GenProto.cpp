@@ -2757,10 +2757,15 @@ static void addWTableTypeMetadata(IRGenModule &IGM,
   auto linkage = stripExternalFromLinkage(wt->getLinkage());
   switch (linkage) {
   case SILLinkage::Private:
-    vis = VCallVisibility::VCallVisibilityTranslationUnit;
-    break;
   case SILLinkage::Hidden:
   case SILLinkage::Shared:
+    // Note that even a private conformance is never
+    // VCallVisibilityTranslationUnit: the witness table is passed as a runtime
+    // value into generic code, which may live in any other module of the link
+    // and is where the llvm.type.checked.load of a given requirement is then
+    // emitted. GlobalDCE honours VCallVisibilityTranslationUnit in the
+    // per-module pipeline, so claiming it would let the frontend null out
+    // entries that are only ever loaded from another module.
     vis = VCallVisibility::VCallVisibilityLinkageUnit;
     break;
   case SILLinkage::Public:
