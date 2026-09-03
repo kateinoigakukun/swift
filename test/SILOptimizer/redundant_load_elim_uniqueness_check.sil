@@ -1,0 +1,47 @@
+// RUN: %target-sil-opt -sil-print-types -enable-sil-verify-all %s -compute-side-effects -mandatory-redundant-load-elimination | %FileCheck %s
+
+// A callee which checks the uniqueness of a reference stored at an `inout`
+// address must be summarized as writing to that address. Otherwise
+// RedundantLoadElimination is free to replace a `load [copy]` which follows the
+// call with a `copy_value` inserted at the preceding `store`, and that copy is
+// live across the call -- which makes the uniqueness check return false.
+
+sil_stage canonical
+
+import Builtin
+import Swift
+
+class Box {
+  init()
+}
+
+// CHECK-LABEL: sil @check_unique :
+// CHECK:       [%0:{{.*}}write v**{{.*}}]
+sil @check_unique : $@convention(thin) (@inout Box) -> Builtin.Int1 {
+bb0(%0 : $*Box):
+  %1 = is_unique %0 : $*Box
+  return %1 : $Builtin.Int1
+}
+
+// CHECK-LABEL: sil [ossa] @dont_extend_lifetime_across_uniqueness_check :
+// CHECK:         store %0 to [init] %1
+// CHECK-NOT:     copy_value
+// CHECK:         apply
+// CHECK:         load [copy] %1
+// CHECK-LABEL: } // end sil function 'dont_extend_lifetime_across_uniqueness_check'
+sil [ossa] @dont_extend_lifetime_across_uniqueness_check : $@convention(thin) (@owned Box) -> () {
+bb0(%0 : @owned $Box):
+  %1 = alloc_stack $Box
+  store %0 to [init] %1 : $*Box
+  %2 = function_ref @check_unique : $@convention(thin) (@inout Box) -> Builtin.Int1
+  %3 = begin_access [modify] [static] %1 : $*Box
+  %4 = apply %2(%3) : $@convention(thin) (@inout Box) -> Builtin.Int1
+  end_access %3 : $*Box
+  %5 = load [copy] %1 : $*Box
+  fix_lifetime %5 : $Box
+  destroy_value %5 : $Box
+  destroy_addr %1 : $*Box
+  dealloc_stack %1 : $*Box
+  %9 = tuple ()
+  return %9 : $()
+}
