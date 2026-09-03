@@ -3766,17 +3766,15 @@ IRGenDebugInfoImpl::emitFunction(const SILDebugScope *DS, llvm::Function *Fn,
       /*IsLocalToUnit=*/Fn ? Fn->hasInternalLinkage() : true,
       /*IsDefinition=*/true, /*IsOptimized=*/Opts.shouldOptimize());
 
-  // When the function is a method, we want a DW_AT_declaration there.
-  // Because there's no good way to cross the CU boundary to insert a nested
-  // DISubprogram definition in one CU into a type defined in another CU when
-  // doing LTO builds.
-  if (llvm::isa<llvm::DICompositeType>(Scope) &&
-      (Rep == SILFunctionTypeRepresentation::Method ||
-       Rep == SILFunctionTypeRepresentation::ObjCMethod ||
-       Rep == SILFunctionTypeRepresentation::WitnessMethod ||
-       Rep == SILFunctionTypeRepresentation::CXXMethod ||
-       Rep == SILFunctionTypeRepresentation::CFunctionPointer ||
-       Rep == SILFunctionTypeRepresentation::Thin)) {
+  // When the enclosing scope is a type, we want a DW_AT_declaration there and
+  // the definition outside of it, because there's no good way to cross the CU
+  // boundary to insert a nested DISubprogram definition in one CU into a type
+  // defined in another CU when doing LTO builds. LLVM's verifier enforces this
+  // for any ODR-uniqued DICompositeType scope (see Verifier::visitDISubprogram,
+  // "definition subprograms cannot be nested within DICompositeType when
+  // enabling ODR"), regardless of the function's SIL representation, so this
+  // must not be restricted to a hand-maintained list of representations.
+  if (llvm::isa<llvm::DICompositeType>(Scope)) {
     llvm::DISubprogram::DISPFlags SPFlags = llvm::DISubprogram::toSPFlags(
         /*IsLocalToUnit=*/Fn ? Fn->hasInternalLinkage() : true,
         /*IsDefinition=*/false, /*IsOptimized=*/Opts.shouldOptimize());
