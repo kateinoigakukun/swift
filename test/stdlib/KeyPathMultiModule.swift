@@ -15,8 +15,11 @@
 
 // REQUIRES: executable_test
 
-// Freestanding stdlib is built with -experimental-hermetic-seal-at-link which doesn't allow -enable-library-evolution
+// This test builds a resilient module, which -experimental-hermetic-seal-at-link
+// does not allow. The freestanding stdlib is built with that flag, and so is
+// every compile of a hermetically sealed test configuration.
 // UNSUPPORTED: freestanding
+// UNSUPPORTED: hermetic_seal_at_link
 
 import KeyPathMultiModule_b
 import StdlibUnittest
