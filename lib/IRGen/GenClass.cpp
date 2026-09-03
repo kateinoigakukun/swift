@@ -3083,7 +3083,22 @@ irgen::emitClassResilientInstanceSizeAndAlignMask(IRGenFunction &IGF,
 }
 
 llvm::MDString *irgen::typeIdForMethod(IRGenModule &IGM, SILDeclRef method) {
-  assert(!method.getOverridden() && "must always be base method");
+  // The type identifier names a table slot, not a declaration: every
+  // llvm.type.checked.load of the slot and every table that fills it must
+  // agree on one string, so it has to be derived from the least-derived
+  // declaration that owns the slot. An overriding declaration reuses the
+  // identifier of the declaration it overrides.
+  //
+  // Overriding in the AST sense is not the same as reusing a vtable slot,
+  // though. A `required` convenience initializer whose superclass declares a
+  // same-signature non-required convenience initializer overrides it for name
+  // lookup and Objective-C selector purposes, but the superclass initializer
+  // has no vtable entry at all, so the subclass initializer introduces one and
+  // is the base of its own slot. `getOverriddenVTableEntry()` maps such a
+  // declaration to itself, which is exactly the identifier the vtable and its
+  // dispatch thunk use.
+  assert(method == method.getOverriddenVTableEntry() &&
+         "must always be the least-derived entry for the slot");
 
   auto entity = LinkEntity::forMethodDescriptor(method);
   auto mangled = entity.mangleAsString(IGM.Context);
