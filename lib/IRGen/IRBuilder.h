@@ -299,6 +299,8 @@ public:
                    llvm::ConstantInt::get(Context, APInt(64, size.getValue())));
   }
   llvm::CallInst *CreateLifetimeStart(Address buf, llvm::ConstantInt *size) {
+    if (isZeroSizedLifetime(size))
+      return nullptr;
     return CreateLifetimeStart(buf.getAddress(), size);
   }
   
@@ -308,7 +310,23 @@ public:
                    llvm::ConstantInt::get(Context, APInt(64, size.getValue())));
   }
   llvm::CallInst *CreateLifetimeEnd(Address buf, llvm::ConstantInt *size) {
+    if (isZeroSizedLifetime(size))
+      return nullptr;
     return CreateLifetimeEnd(buf.getAddress(), size);
+  }
+
+  /// Whether a lifetime marker of this size should be suppressed.
+  ///
+  /// A marker for a zero-sized allocation describes no memory at all, so it
+  /// carries no information. It is not merely useless, though: LLVM's memory
+  /// dependence analysis ignores the size operand of llvm.lifetime.start and
+  /// treats it as making the whole pointed-to object undefined
+  /// (MemoryLocation::getAfter). A zero-sized allocation easily shares its
+  /// address with a live object -- in a coroutine it ends up at the same
+  /// offset of the coroutine frame as the following field -- and then the
+  /// marker kills that object's live stores instead.
+  static bool isZeroSizedLifetime(llvm::ConstantInt *size) {
+    return size && size->isZero();
   }
 
   // We're intentionally not allowing direct use of
