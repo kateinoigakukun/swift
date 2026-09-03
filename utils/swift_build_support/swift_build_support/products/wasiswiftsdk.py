@@ -99,15 +99,18 @@ class WASISwiftSDK(product.Product):
             # the compiler with an output-file-map that only names 'object'
             # outputs; under '-lto=' the driver emits '<basename>.bc' files in
             # the working directory instead and the build fails. Ask the
-            # Foundation projects to keep the one-step compile-and-archive
-            # model, where the driver names its own outputs.
+            # projects to keep the one-step compile-and-archive model, where
+            # the driver names its own outputs.
             cmake_options.define(
                 'FOUNDATION_DISABLE_SWIFT_SPLIT_COMPILATION:BOOL', 'TRUE')
+            cmake_options.define(
+                'SwiftTesting_DISABLE_SWIFT_SPLIT_COMPILATION:BOOL', 'TRUE')
 
-    def _foundation_stack_lto_flags(self):
+    def _target_libraries_lto_flags(self):
         """Return the extra Swift and C/C++ flags requesting LTO for the
-        Foundation stack, as configured by '--wasi-swift-sdk-lto' and
-        '--wasi-swift-sdk-hermetic-seal-at-link'.
+        target libraries built as standalone CMake projects -- the Foundation
+        stack, swift-testing and XCTest -- as configured by
+        '--wasi-swift-sdk-lto' and '--wasi-swift-sdk-hermetic-seal-at-link'.
 
         The standard library's SWIFT_STDLIB_ENABLE_LTO does not reach these
         libraries because they are built as standalone CMake projects.
@@ -172,7 +175,7 @@ class WASISwiftSDK(product.Product):
             host_toolchain_path = self.native_toolchain_path(
                 self.args.host_target)
 
-            lto_swift_flags, lto_c_flags = self._foundation_stack_lto_flags()
+            lto_swift_flags, lto_c_flags = self._target_libraries_lto_flags()
 
             helpers.build_libxml2(
                 self.args, self.toolchain, self.source_dir, self.build_dir,
@@ -185,12 +188,24 @@ class WASISwiftSDK(product.Product):
                 sysroot, dest_dir, host_toolchain_path, append_cmake_opts,
                 extra_swift_flags=lto_swift_flags,
                 extra_c_flags=lto_c_flags)
+            # '-experimental-hermetic-seal-at-link' and
+            # '-enable-library-evolution' are mutually exclusive, and a
+            # resilient module cannot be sealed anyway: ask swift-testing for a
+            # non-resilient build (which also installs binary '.swiftmodule'
+            # files instead of '.swiftinterface' ones, so that clients use the
+            # very module the sealed archives were built from).
             helpers.build_swift_testing(
                 self.args, self.toolchain, self.source_dir, self.build_dir,
-                swift_host_triple, dest_dir, append_cmake_opts)
+                swift_host_triple, dest_dir, append_cmake_opts,
+                extra_swift_flags=lto_swift_flags,
+                extra_c_flags=lto_c_flags,
+                enable_library_evolution=not (
+                    self.args.wasi_swift_sdk_hermetic_seal_at_link))
             helpers.build_xctest(
                 self.args, self.toolchain, self.source_dir, self.build_dir,
-                swift_host_triple, dest_dir, append_cmake_opts)
+                swift_host_triple, dest_dir, append_cmake_opts,
+                extra_swift_flags=lto_swift_flags,
+                extra_c_flags=lto_c_flags)
 
             # Append this triple's Swift SDK to the shared wasm
             # `.artifactbundle`. The bundle is reused across wasi /

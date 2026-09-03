@@ -177,7 +177,9 @@ def build_foundation(args, toolchain, source_dir, build_dir,
 
 def build_swift_testing(args, toolchain, source_dir, build_dir,
                         swift_host_triple, dest_dir,
-                        append_platform_cmake_options):
+                        append_platform_cmake_options,
+                        extra_swift_flags=[], extra_c_flags=[],
+                        enable_library_evolution=True):
     """Build swift-testing and install into *dest_dir*."""
     swift_testing = CMakeProduct(
         args=args,
@@ -190,11 +192,16 @@ def build_swift_testing(args, toolchain, source_dir, build_dir,
     # sections from being stripped at link-time.
     append_platform_cmake_options(
         swift_testing.cmake_options,
-        ['-Xfrontend', '-enable-single-module-llvm-emission'])
+        ['-Xfrontend', '-enable-single-module-llvm-emission'] +
+        list(extra_swift_flags),
+        list(extra_c_flags))
     swift_testing.cmake_options.define('BUILD_SHARED_LIBS', 'FALSE')
     swift_testing.cmake_options.define(
         'CMAKE_Swift_COMPILATION_MODE', 'wholemodule')
     swift_testing.cmake_options.define('SwiftTesting_MACRO', 'NO')
+    if not enable_library_evolution:
+        swift_testing.cmake_options.define(
+            'SwiftTesting_ENABLE_LIBRARY_EVOLUTION:BOOL', 'FALSE')
 
     swift_testing.build_with_cmake(
         [], args.build_variant, [],
@@ -207,7 +214,8 @@ def build_swift_testing(args, toolchain, source_dir, build_dir,
 
 def build_xctest(args, toolchain, source_dir, build_dir,
                  swift_host_triple, dest_dir,
-                 append_platform_cmake_options):
+                 append_platform_cmake_options,
+                 extra_swift_flags=[], extra_c_flags=[]):
     """Build swift-corelibs-xctest and install into *dest_dir*."""
     xctest = CMakeProduct(
         args=args,
@@ -215,7 +223,9 @@ def build_xctest(args, toolchain, source_dir, build_dir,
         source_dir=os.path.join(
             os.path.dirname(source_dir), 'swift-corelibs-xctest'),
         build_dir=os.path.join(build_dir, 'xctest', swift_host_triple))
-    append_platform_cmake_options(xctest.cmake_options, [])
+    append_platform_cmake_options(xctest.cmake_options,
+                                  list(extra_swift_flags),
+                                  list(extra_c_flags))
     xctest.cmake_options.define('BUILD_SHARED_LIBS', 'FALSE')
 
     xctest.build_with_cmake(
