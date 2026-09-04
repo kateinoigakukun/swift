@@ -315,13 +315,16 @@ static void addIndirectValueParameterAttributes(IRGenModule &IGM,
                                                 llvm::AttributeList &attrs,
                                                 const TypeInfo &ti,
                                                 unsigned argIndex,
-                                                bool addressable) {
+                                                bool addressable,
+                                                bool mayEscapeViaYield) {
   llvm::AttrBuilder b(IGM.getLLVMContext());
   // Value parameter pointers can't alias or be captured.
   b.addAttribute(llvm::Attribute::NoAlias);
   // Bitwise takable value types are guaranteed not to capture
-  // a pointer into itself.
-  if (!addressable && ti.isBitwiseTakable(ResilienceExpansion::Maximal))
+  // a pointer into itself.  A coroutine, however, can yield a pointer into
+  // one of its parameters to its caller, which is a capture.
+  if (!addressable && !mayEscapeViaYield &&
+      ti.isBitwiseTakable(ResilienceExpansion::Maximal))
     b.addCapturesAttr(llvm::CaptureInfo::none());
   // The parameter must reference dereferenceable memory of the type.
   addDereferenceableAttributeToBuilder(IGM, b, ti);
@@ -350,7 +353,8 @@ static void addPackParameterAttributes(IRGenModule &IGM,
 static void addInoutParameterAttributes(IRGenModule &IGM, SILType paramSILType,
                                         llvm::AttributeList &attrs,
                                         const TypeInfo &ti, unsigned argIndex,
-                                        bool aliasable, bool addressable) {
+                                        bool aliasable, bool addressable,
+                                        bool mayEscapeViaYield) {
   llvm::AttrBuilder b(IGM.getLLVMContext());
   // Thanks to exclusivity checking, it is not possible to alias inouts except
   // those that are inout_aliasable.
@@ -358,8 +362,10 @@ static void addInoutParameterAttributes(IRGenModule &IGM, SILType paramSILType,
     b.addAttribute(llvm::Attribute::NoAlias);
   }
   // Bitwise takable value types are guaranteed not to capture
-  // a pointer into itself.
-  if (!addressable && ti.isBitwiseTakable(ResilienceExpansion::Maximal))
+  // a pointer into itself.  A coroutine, however, can yield a pointer into
+  // one of its parameters to its caller, which is a capture.
+  if (!addressable && !mayEscapeViaYield &&
+      ti.isBitwiseTakable(ResilienceExpansion::Maximal))
     b.addCapturesAttr(llvm::CaptureInfo::none());
   // The inout must reference dereferenceable memory of the type.
   addDereferenceableAttributeToBuilder(IGM, b, ti);
@@ -1822,7 +1828,8 @@ const TypeInfo &SignatureExpansion::expand(unsigned paramIdx) {
   case ParameterConvention::Indirect_In_Guaranteed:
   case ParameterConvention::Indirect_In_CXX:
     addIndirectValueParameterAttributes(IGM, Attrs, ti, ParamIRTypes.size(),
-                                        isAddressableParam(paramIdx));
+                                        isAddressableParam(paramIdx),
+                                        FnType->isCoroutine());
     addOpaquePointerParameter();
     return ti;
 
@@ -1831,7 +1838,7 @@ const TypeInfo &SignatureExpansion::expand(unsigned paramIdx) {
     addInoutParameterAttributes(
       IGM, paramSILType, Attrs, ti, ParamIRTypes.size(),
       conv == ParameterConvention::Indirect_InoutAliasable,
-      isAddressableParam(paramIdx));
+      isAddressableParam(paramIdx), FnType->isCoroutine());
     addOpaquePointerParameter();
     return ti;
 
@@ -1855,7 +1862,8 @@ const TypeInfo &SignatureExpansion::expand(unsigned paramIdx) {
       if (nativeSchema.requiresIndirect()) {
         addIndirectValueParameterAttributes(IGM, Attrs, ti,
                                             ParamIRTypes.size(),
-                                            /*addressable*/ false);
+                                            /*addressable*/ false,
+                                            FnType->isCoroutine());
         addOpaquePointerParameter();
         return ti;
       }
