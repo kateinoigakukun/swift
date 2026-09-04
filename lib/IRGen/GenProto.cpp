@@ -2723,10 +2723,56 @@ static bool isConstantWitnessTable(SILWitnessTable *wt) {
   return true;
 }
 
+/// Whether the Swift runtime reads a conformance to \p proto out of its
+/// witness table itself, rather than only calling its requirements from Swift
+/// code.
+///
+/// Witness method elimination proves a witness table entry live from the
+/// `llvm.type.checked.load` intrinsics that Swift call sites emit, and nulls
+/// out every entry it cannot reach that way. The C++ runtime is not visible to
+/// it: for a handful of protocols the runtime looks the conformance up with
+/// `swift_conformsToProtocol` and then loads the requirement's function
+/// pointer straight out of the returned table. Such a table must be left out
+/// of the analysis entirely, or the runtime ends up calling through a nulled
+/// slot.
+///
+/// This is not the same question as whether the runtime handles a witness
+/// table at all: passing one back into Swift code (`swift_getErrorValue`,
+/// `_swift_stdlib_Hashable_hashValue_indirect`) is fine, because the Swift
+/// side of that call does emit the type checked load.
+static bool isRuntimeAccessedProtocol(const ProtocolDecl *proto) {
+  // `_ObjectiveCBridgeable`: `_bridgeToObjectiveC`,
+  // `_forceBridgeFromObjectiveC` and `_conditionallyBridgeFromObjectiveC` are
+  // declared as function pointer fields of
+  // `_ObjectiveCBridgeableWitnessTable` in
+  // stdlib/public/runtime/DynamicCast.cpp (and again in Casting.cpp) and
+  // called through directly. Despite the name that is how a class instance is
+  // cast to a bridged value type on every platform, not only where
+  // Objective-C interop is enabled.
+  return proto->isSpecificProtocol(KnownProtocolKind::ObjectiveCBridgeable);
+}
+
+/// The protocol \p member is a requirement of, or null if it is not a
+/// protocol requirement.
+static const ProtocolDecl *getProtocolOfWitness(SILDeclRef member) {
+  auto *decl = member.getDecl();
+  if (!decl)
+    return nullptr;
+  return dyn_cast<ProtocolDecl>(decl->getDeclContext());
+}
+
 static void addWTableTypeMetadata(IRGenModule &IGM,
                                   llvm::GlobalVariable *global,
                                   SILWitnessTable *wt, bool isPattern) {
   auto conf = wt->getConformance();
+
+  // The runtime reads some conformances' witnesses out of the table from C++,
+  // where no `llvm.type.checked.load` proves them live. Leave those tables
+  // unannotated: with no `!type` metadata GlobalDCE never considers their
+  // entries for elimination, and the call sites below emit a plain load to
+  // match.
+  if (isRuntimeAccessedProtocol(conf->getProtocol()))
+    return;
 
   uint64_t minOffset = UINT64_MAX;
   uint64_t maxOffset = 0;
@@ -4497,7 +4543,9 @@ void irgen::expandTrailingWitnessSignature(IRGenModule &IGM,
 static llvm::Value *emitWTableSlotLoad(IRGenFunction &IGF, llvm::Value *wtable,
                                        SILDeclRef member, Address slot,
                                        bool isRelativeTable) {
-  if (IGF.IGM.getOptions().WitnessMethodElimination) {
+  auto *proto = getProtocolOfWitness(member);
+  if (IGF.IGM.getOptions().WitnessMethodElimination &&
+      !(proto && isRuntimeAccessedProtocol(proto))) {
     // For LLVM IR WME, emit a @llvm.type.checked.load with the type of the
     // method.
     auto slotAsPointer = IGF.Builder.CreateElementBitCast(slot, IGF.IGM.Int8Ty);
