@@ -26,5 +26,5 @@ public struct OhOh {
 // CHECK: define{{.*}} swiftcc void @"$s26coroutine_accessors_future02OhD0V1gSivs"(i64 %0, ptr noalias swiftself captures(none) dereferenceable(8) %1) #0
 
 // yielding mutate definition
-// CHECK: define{{.*}} {{(swiftcc|swiftcorocc)}} { ptr, ptr } @"$s26coroutine_accessors_future02OhD0V1gSivx"(ptr noalias %0, ptr{{( swiftcoro)?}} %1, ptr noalias swiftself captures(none) dereferenceable(8) %2)
+// CHECK: define{{.*}} {{(swiftcc|swiftcorocc)}} { ptr, ptr } @"$s26coroutine_accessors_future02OhD0V1gSivx"(ptr noalias %0, ptr{{( swiftcoro)?}} %1, ptr noalias swiftself dereferenceable(8) %2)
 
